@@ -47,6 +47,8 @@ fastapi dev
 2. 결과가 맞으면 그대로 사용합니다. 수정하려면 `pull_review_url`에서 해당 프레임 번호를 바꾸거나 **지금 보는 프레임 사용**을 누른 뒤 **수정한 시점으로 다시 계산**을 선택합니다.
 3. 수정한 항목만 사용자 저장으로 표시합니다. 예를 들어 transition만 바꾸면 ready는 자동 적용으로 남습니다. Swagger에서도 **POST /analyses/{analysis_id}/pull-review**에 바꿀 항목만 보낼 수 있습니다.
 
+기존 영상 7편에서 뒤/앞 속도 비율은 자동 4편, 수동 시점 입력 시 5편에서 계산됐습니다. [영상별 비율과 보류 사유](plate_holdout.md#시점-입력에-따른-속도-비율)
+
 ### Swagger에서 속도와 체간 기울기 읽기
 
 **Execute → Response body**에서 기본 코칭 수치를 읽습니다. 기본 업로드는 베이스라인·CutMix·자세 모델로 처리합니다. 두 속도와 비율에는 drive·catch 입력이 필요하지 않습니다. ready나 transition을 수정하면 저장한 원판 궤적으로 다시 계산합니다. 저장된 분석은 **GET /analyses/{analysis_id}**에서 확인합니다.
@@ -58,7 +60,7 @@ fastapi dev
 | `first_peak_frame` | transition 이후 두 번 연속 올라간 원판이 세 번 연속 내려가기 직전 프레임. 미확인 시 null. |
 | `transition_to_first_peak_speed_px_s` | transition부터 첫 상승 최고점까지 원판 중심의 평균 수직속도(px/s). 하강을 확인한 세 프레임은 계산 시간에서 제외합니다. |
 | `pull_speed_ratio` | 후반 평균 수직속도 ÷ 전반 평균 수직속도. `pull_speed_late_over_early`와 같은 값입니다. |
-| `pull_speed_late_over_early` · `pull_speed_verdict` | 뒤 속도 ÷ 앞 속도. 0.90 미만은 느림, 0.90~1.10은 비슷, 1.10 초과는 빠름입니다. 양쪽 상승 속도를 비교할 수 없으면 판정을 보류합니다. |
+| `pull_speed_late_over_early` · `pull_speed_verdict` | 뒤 속도 ÷ 앞 속도. 같은 시도 안에서 두 구간을 비교하는 표시 기준입니다. 0.90 미만은 후반이 느림, 0.90~1.10은 비슷, 1.10 초과는 후반이 빠름입니다. 양쪽 상승 속도를 비교할 수 없으면 판정을 보류합니다. |
 | `pull_speed_evaluated_shifts` | transition 또는 첫 상승 최고점 하나만 ±1프레임 옮긴 네 조건 중 계산 가능한 수. 예전 분석에 이 검사가 없으면 `null`입니다. |
 | `pull_speed_range` | 판정이 바뀔 때만 응답에 포함합니다. 입력한 이륙을 고정하고, 기준과 계산 가능한 변경에서 나온 두 평균속도와 뒤/앞 속도 비율의 최솟값·최댓값을 보여줍니다. |
 
