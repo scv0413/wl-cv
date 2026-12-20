@@ -4,7 +4,7 @@
 
 **FastAPI의 세 모델**　원판은 YOLO26n으로 추적하고, 그 좌표가 비는 프레임에서만 CutMix 보조 모델의 추적 결과를 채택. 원본 YOLO26n-pose가 추정한 가까운 무릎의 높이와 원판 중심을 비교해 무릎 통과 시점 제안.
 
-[가중치 없이 원판 35장 채점표 보기 (CSV)](docs/results/plate_holdout/scored_samples.csv) · [실제 영상의 궤적·관절 오버레이 (Notion)](https://app.notion.com/p/424d4c439bd68026b4ecf85b27d47636) · [FastAPI 결과 읽는 법](docs/fastapi.md#swagger에서-속도와-체간-기울기-읽기)
+[원판 35장 채점표 (CSV)](docs/results/plate_holdout/scored_samples.csv) · [실제 영상의 궤적·관절 오버레이 (Notion)](https://app.notion.com/p/424d4c439bd68026b4ecf85b27d47636) · [FastAPI 결과 읽는 법](docs/fastapi.md#swagger에서-속도와-체간-기울기-읽기) · [C++17 원판 검출 예제와 실측 결과](cpp_inference/)
 
 ### 대표 시연 · 자동 시점과 수동 확인
 
@@ -67,6 +67,19 @@
 `POST /analyses`에 MP4와 촬영 방향을 보내면 원판 궤적·관절을 겹친 영상과 프레임별 좌표·검출 출처 CSV를 생성. `ready`와 `transition`을 비우면 두 시점을 자동 제안. 검수 화면에서 시점을 수정하면 저장된 궤적으로 평균속도와 비율을 다시 계산. [Swagger 요청·응답과 검수 화면](docs/fastapi.md#당기기-시점-제안과-검수)
 
 기본 분석은 원판 베이스라인·CutMix와 원본 자세 모델로 실행. 별도의 116프레임 검증 영상에서 코사인 추론을 **113→0회**로 줄인 뒤에도 자동 후반 속도 **1,023.06 px/s**, 뒤/앞 비율 **1.447배**, 오버레이·프레임 CSV가 동일. [변경 전후 검증](docs/fastapi.md#기본-세-모델-검증)
+
+## C++17 이식 · 같은 원판을 검출하면서 영상 처리 시간을 줄일 수 있을까?
+
+Python의 원판 검출을 OpenCV와 ONNX Runtime C++ API로 이식. 레터박스·색상 변환·정규화부터 중복 박스 제거(NMS)와 원본 좌표 복원까지 같은 계산을 적용. Apple M2 CPU 4스레드에서 **원판 베이스라인 한 개**로 검증 6명의 영상 6편을 비교. 자세 추정·CutMix·시간 연결은 제외.
+
+**출력 검증**　두 구현이 영상을 각각 읽어 **687프레임 모두**에서 NMS 후 후보 수와 순서가 일치. [후보 3,220쌍](cpp_inference/results/inference.csv)의 최대 좌표 차이 **0 px**, 최대 신뢰도 차이 **0**. 수동 정답과 대조한 검출 성능은 위의 35장 채점표에서 별도 평가.
+
+| 예열 후 측정 범위 | Python 평균 | C++ 평균 | 확인한 차이 |
+| --- | ---: | ---: | --- |
+| [프레임당 전처리 → 추론 → 좌표 복원](cpp_inference/results/stages.csv) | 19.39 ms | 18.55 ms | 평균 단축분 0.84 ms 중 전·후처리가 0.75 ms(약 89%) |
+| [영상 한 편 열기 → 디코딩 → 원판 검출 → 오버레이 → H.264 저장 완료](cpp_inference/results/overlay_summary.csv) | 3.045초 | 2.855초 | **6.23% 단축**, [출력 MP4 12쌍](cpp_inference/results/overlay_validation.csv) 모두 파일 해시 일치 |
+
+영상마다 실행 순서를 바꿔 언어별 2회 측정. 모델 로딩과 예열은 제외. [C++ 구현](cpp_inference/main.cpp) · [빌드·재현 방법과 단계별 P95](cpp_inference/README.md)
 
 ## RTX 3090 · TensorRT FP16과 GPU Docker 배포 검증
 
