@@ -8,11 +8,16 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <sstream>
 
 #include <onnxruntime_cxx_api.h>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
+
+#ifndef _WIN32
+#include "video_writer.hpp"
+#endif
 
 // wlcv/evaluation/onnx_plate.py에서 내보낸 단일 클래스 FP32 그래프 전용.
 constexpr int H = 640, W = 384, N = 5040;
@@ -180,18 +185,75 @@ void run_video(Ort::Session& session, const char* path) {
     if (index == 0) throw std::runtime_error("영상에서 읽은 프레임이 없습니다.");
 }
 
+#ifndef _WIN32
+// 실제 추적과 구분하기 위해 신뢰도 0.10 이상인 최상위 직접 검출만 표시한다.
+bool draw_plate(cv::Mat& image, int frame, const std::vector<Box>& boxes) {
+    const bool found = !boxes.empty() && boxes.front().conf >= 0.10f;
+    const cv::Scalar color = found ? cv::Scalar(95, 230, 100) : cv::Scalar(80, 80, 255);
+    std::ostringstream text;
+    text << "Frame " << frame << "  Plate ";
+    if (found) {
+        const Box& b = boxes.front();
+        cv::rectangle(image, {cvRound(b.x1), cvRound(b.y1)}, {cvRound(b.x2), cvRound(b.y2)}, color, 3);
+        cv::Point center(cvRound((double(b.x1) + b.x2) / 2), cvRound((double(b.y1) + b.y2) / 2));
+        cv::drawMarker(image, center, color, cv::MARKER_CROSS, 24, 4);
+        text << "DIRECT " << std::fixed << std::setprecision(3) << b.conf;
+    } else {
+        text << "NO DIRECT";
+    }
+    cv::rectangle(image, {8, 8}, {std::min(460, image.cols - 1), 49}, {24, 24, 24}, -1);
+    cv::putText(image, text.str(), {16, 36}, cv::FONT_HERSHEY_SIMPLEX, 0.75, color, 2, cv::LINE_AA);
+    return found;
+}
+
+void save_overlay(Ort::Session& session, const char* source, const char* output) {
+    // 예열 영상은 닫고 타이머를 시작한 뒤 다시 첫 장부터 디코딩한다.
+    warm_up(session, read_frame(source, 0));
+    std::signal(SIGPIPE, SIG_IGN);
+    int frames = 0, direct = 0;
+    double decode = 0, detect = 0, draw = 0, write = 0;
+    const auto start = Clock::now();
+    cv::VideoCapture video(source);
+    cv::Mat frame;
+    if (!video.read(frame)) throw std::runtime_error("첫 프레임 읽기 실패");
+    const double fps = video.get(cv::CAP_PROP_FPS);
+    H264Writer writer(output, frame.size(), fps);
+    const auto opened = Clock::now();
+    while (true) {
+        const auto t0 = Clock::now();
+        const auto result = infer(session, frame);
+        const auto t1 = Clock::now();
+        direct += draw_plate(frame, frames++, result.boxes);
+        const auto t2 = Clock::now();
+        writer.write_frame(frame);
+        const auto t3 = Clock::now();
+        const bool ok = video.read(frame);
+        const auto t4 = Clock::now();
+        detect += ms(t0, t1);
+        draw += ms(t1, t2);
+        write += ms(t2, t3);
+        decode += ms(t3, t4);
+        if (!ok) break;
+    }
+    const auto closing = Clock::now();
+    video.release();
+    if (!writer.finish()) throw std::runtime_error("H.264 영상 저장 실패");
+    const auto end = Clock::now();
+    std::cout << "frames,direct,open_ms,decode_ms,detect_ms,draw_ms,write_ms,finish_ms,total_ms\n"
+              << frames << ',' << direct << ',' << ms(start, opened) << ',' << decode << ','
+              << detect << ',' << draw << ',' << write << ',' << ms(closing, end) << ','
+              << ms(start, end) << '\n';
+}
+#endif
+
 int main(int argc, char** argv) try {
     if (argc < 3 || argc > 5) {
         std::cerr << "사용법: plate_infer MODEL.onnx INPUT [반복 횟수] [영상 프레임 번호]\n"
-                  << "전체 영상: plate_infer MODEL.onnx VIDEO --video\n";
+                  << "전체 영상: plate_infer MODEL.onnx VIDEO --video\n"
+                  << "MP4 저장: plate_infer MODEL.onnx VIDEO --save OUTPUT.mp4\n";
         return 2;
     }
     const bool full_video = argc == 4 && std::string(argv[3]) == "--video";
-    const int runs = argc >= 4 && !full_video ? std::stoi(argv[3]) : 100;
-    const int frame = argc == 5 ? std::stoi(argv[4]) : -1;
-    if (runs < 1 || (argc == 5 && frame < 0)) {
-        throw std::invalid_argument("반복 횟수는 1 이상, 프레임 번호는 0 이상이어야 합니다.");
-    }
     // Ort::Session은 그래프를 한 번 읽어 실행할 준비를 한다. 매번 Run만 호출한다.
     Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "plate");
     Ort::SessionOptions options;
@@ -214,6 +276,19 @@ int main(int argc, char** argv) try {
     if (full_video) {
         run_video(session, argv[2]);
         return 0;
+    }
+    if (argc == 5 && std::string(argv[3]) == "--save") {
+#ifndef _WIN32
+        save_overlay(session, argv[2], argv[4]);
+        return 0;
+#else
+        throw std::runtime_error("영상 저장은 macOS 또는 Linux에서 지원합니다.");
+#endif
+    }
+    const int runs = argc >= 4 ? std::stoi(argv[3]) : 100;
+    const int frame = argc == 5 ? std::stoi(argv[4]) : -1;
+    if (runs < 1 || (argc == 5 && frame < 0)) {
+        throw std::invalid_argument("반복 횟수는 1 이상, 프레임 번호는 0 이상이어야 합니다.");
     }
     const cv::Mat bgr = read_frame(argv[2], frame);
     if (bgr.empty()) throw std::runtime_error("이미지를 읽을 수 없습니다.");

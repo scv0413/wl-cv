@@ -1,0 +1,13 @@
+trial,video_id,frames,different_frames,identical_files
+1,a03_sn_f_01,122,0,True
+1,a05_sn_f_01,88,0,True
+1,b02_sn_h_02,116,0,True
+1,b03_sn_f_01,131,0,True
+1,c04_sn_f_01,116,0,True
+1,c08_sn_f_01,114,0,True
+2,a03_sn_f_01,122,0,True
+2,a05_sn_f_01,88,0,True
+2,b02_sn_h_02,116,0,True
+2,b03_sn_f_01,131,0,True
+2,c04_sn_f_01,116,0,True
+2,c08_sn_f_01,114,0,True
